@@ -1,0 +1,20 @@
+services:
+  voltlark:
+    build: .
+    image: voltlark
+    container_name: voltlark
+    # Host networking lets it reach a NUT server that only listens on 127.0.0.1
+    network_mode: host
+    environment:
+      TZ: Etc/UTC          # your time zone, for example Europe/Berlin
+      NUT_HOST: 127.0.0.1
+      NUT_UPS: ups
+    volumes:
+      - voltlark:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    restart: unless-stopped
+volumes:
+  voltlark:

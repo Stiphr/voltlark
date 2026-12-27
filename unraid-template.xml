@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>voltlark</Name>
+  <Repository>python:3.12-alpine</Repository>
+  <Registry>https://hub.docker.com/_/python</Registry>
+  <Network>host</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Project>https://github.com/Stiphr/voltlark</Project>
+  <Overview>Records mains voltage and power cuts from your UPS, with weekly, monthly and quarterly reports, PDF and CSV export, Discord alerts and watch schedules. It only reads the UPS. The page has no login, so keep it on your home network.</Overview>
+  <Category>Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8090]/</WebUI>
+  <Icon>https://raw.githubusercontent.com/Stiphr/voltlark/main/app/web/icon.png</Icon>
+  <ExtraParams>--user=99:100 --read-only --cap-drop=ALL --security-opt=no-new-privileges --memory=128m --pids-limit=64 --restart=unless-stopped --log-opt max-size=5m --log-opt max-file=1 --health-cmd="wget -qO /dev/null http://127.0.0.1:8090/health" --health-interval=60s</ExtraParams>
+  <PostArgs>python -u /app/server.py</PostArgs>
+  <Config Name="App" Target="/app" Default="/mnt/user/appdata/voltlark/app" Mode="ro" Description="The program files." Type="Path" Display="advanced" Required="true" Mask="false">/mnt/user/appdata/voltlark/app</Config>
+  <Config Name="Data" Target="/data" Default="/mnt/user/appdata/voltlark/data" Mode="rw" Description="Readings, settings and the Discord webhook. Treat it as private." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/voltlark/data</Config>
+  <Config Name="Timezone" Target="TZ" Default="Etc/UTC" Mode="" Description="Used for days, weeks and schedules, for example Europe/Berlin." Type="Variable" Display="always" Required="true" Mask="false">Etc/UTC</Config>
+  <Config Name="UPS name" Target="NUT_UPS" Default="ups" Mode="" Description="The name of the UPS in the NUT settings." Type="Variable" Display="always" Required="true" Mask="false">ups</Config>
+  <Config Name="NUT server" Target="NUT_HOST" Default="127.0.0.1" Mode="" Description="Where the NUT server runs." Type="Variable" Display="advanced" Required="true" Mask="false">127.0.0.1</Config>
+  <Config Name="Web port" Target="PORT" Default="8090" Mode="" Description="If you change this, change the WebUI address and health check too." Type="Variable" Display="advanced" Required="true" Mask="false">8090</Config>
+  <Config Name="Allowed web names" Target="ALLOWED_HOSTS" Default="" Mode="" Description="Extra names this page may be opened with, separated by commas." Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="Python bytecode" Target="PYTHONDONTWRITEBYTECODE" Default="1" Mode="" Description="" Type="Variable" Display="advanced-hide" Required="false" Mask="false">1</Config>
+</Container>
