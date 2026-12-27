@@ -64,11 +64,19 @@ def slug(r):
 
 
 # ---------------------------------------------------------------- CSV
-def _csv(rows):
-    f = io.StringIO()
+def _cell(c):
     # A leading = + - or @ in text would run as a formula in a spreadsheet
-    csv.writer(f).writerows([["'" + c if isinstance(c, str) and c[:1] in '=+-@\t' and c != '-' else '' if c is None else c for c in row] for row in rows])
-    return f.getvalue()
+    return '' if c is None else "'" + c if isinstance(c, str) and c.startswith(('=', '+', '-', '@', '\t', '\r')) and c != '-' else c
+
+
+def _csv(rows):
+    """CSV as bytes, written row by row so a long export doesn't fill the memory."""
+    b = io.BytesIO()
+    f = io.TextIOWrapper(b, encoding='utf-8-sig', newline='', write_through=False)
+    csv.writer(f).writerows([_cell(c) for c in row] for row in rows)
+    f.flush()
+    f.detach()
+    return b.getvalue()
 
 
 R1 = lambda x: None if x is None else round(x, 1)
@@ -89,9 +97,11 @@ def csv_hourly(r):
 
 
 def csv_minute(r):
-    return _csv([['Minute', 'Lowest V', 'Average V', 'Highest V', 'UPS load %', 'Battery %', 'On battery']] + [
-        [stamp(a), b, c, d, e, f, 'yes' if g else 'no'] for a, b, c, d, e, f, g in
-        store.db().execute('select ts,lo,avg,hi,load,charge,batt from minute where ts>=? and ts<? order by ts', (r['start'], r['until']))])
+    def rows():
+        yield ['Minute', 'Lowest V', 'Average V', 'Highest V', 'UPS load %', 'Battery %', 'On battery']
+        for a, b, c, d, e, f, g in store.db().execute('select ts,lo,avg,hi,load,charge,batt from minute where ts>=? and ts<? order by ts', (r['start'], r['until'])):
+            yield [stamp(a), b, c, d, e, f, 'yes' if g else 'no']
+    return _csv(rows())
 
 
 def csv_events(r):

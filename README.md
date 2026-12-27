@@ -35,6 +35,10 @@ Voltlark needs a running NUT server. Use the name your UPS has there, usually `u
 
 ### Docker Compose
 
+```bash
+git clone --branch v0.1.0 https://github.com/Stiphr/voltlark.git && cd voltlark
+```
+
 Set your time zone in `compose.yaml`, then:
 
 ```bash
@@ -46,10 +50,16 @@ docker compose up -d --build
 This needs the NUT plugin. In the Unraid terminal:
 
 ```bash
-mkdir -p /mnt/user/appdata/voltlark/data && cd /mnt/user/appdata/voltlark && curl -fL https://github.com/Stiphr/voltlark/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 && chown -R 99:100 . && chmod 700 data && cp unraid-template.xml /boot/config/plugins/dockerMan/templates-user/my-voltlark.xml
+mkdir -p /mnt/user/appdata/voltlark/data && cd /mnt/user/appdata/voltlark && curl -fL https://github.com/Stiphr/voltlark/archive/refs/tags/v0.1.0.tar.gz | tar -xz --strip-components=1 && chown -R 99:100 . && chmod 700 data && cp unraid-template.xml /boot/config/plugins/dockerMan/templates-user/my-voltlark.xml
 ```
 
 Then open **Docker > Add Container**, choose **voltlark** under Template, set your time zone and click **Apply**.
+
+To update later, run this with the new version number, then restart the container. Your readings and settings are kept:
+
+```bash
+cd /mnt/user/appdata/voltlark && curl -fL https://github.com/Stiphr/voltlark/archive/refs/tags/v0.1.0.tar.gz | tar -xz --strip-components=1 && chown -R 99:100 .
+```
 
 Open `http://YOUR-SERVER:8090`, and add a Discord webhook under **Settings** if you want alerts.
 
@@ -62,8 +72,8 @@ Alerts, limits and schedules are set on the page. These are container variables:
 | `TZ` | UTC | Time zone for days, weeks and schedules |
 | `NUT_HOST`, `NUT_PORT`, `NUT_UPS` | `127.0.0.1`, `3493`, `ups` | Where to find the UPS |
 | `PORT` | `8090` | Web page port |
-| `BIND` | `0.0.0.0` | Address to listen on |
-| `MINUTE_DAYS` | `400` | Days to keep minute readings. Hourly ones are kept for good |
+| `BIND` | `0.0.0.0` | Address to listen on. The health check uses `127.0.0.1`, so with another address the container shows as unhealthy |
+| `MINUTE_DAYS` | `400` | Days to keep minute readings, at least 31. Hourly ones are kept for good |
 | `ALLOWED_HOSTS` | empty | Extra names the page may be opened with, separated by commas |
 
 ## Good to know
@@ -74,6 +84,10 @@ Alerts, limits and schedules are set on the page. These are container variables:
 - NUT servers that need a login to read values aren't supported.
 - A UPS is not a calibrated meter. Readings can be a few volts off, and very short spikes can be missed.
 - During a power cut, alerts only go out if your router still has power. Otherwise they are sent later.
+
+## Security
+
+Please report security problems privately, through **Security > Report a vulnerability** on GitHub.
 
 ## Tests
 

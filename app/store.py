@@ -1,5 +1,7 @@
 """Database, settings and report figures."""
-import datetime as D, json, os, re, sqlite3, threading
+import datetime as D, json, math, os, re, sqlite3, threading
+
+VERSION = '0.1.0'
 
 DATA = os.environ.get('DATA_DIR', '/data')
 DB = os.path.join(DATA, 'power.db')
@@ -23,6 +25,7 @@ def db():
         _tl.path = DB
         c.execute('pragma journal_mode=wal')
         c.execute('pragma synchronous=normal')
+        c.execute('pragma temp_store=memory')      # the container has no writable temp folder
         c.executescript(SCHEMA)
     return c
 
@@ -127,10 +130,10 @@ def clean(c):
     for w in ws:
         if not isinstance(w, dict):
             raise Bad('A watch schedule is not valid.')
-        name = str(w.get('name') or '').strip()[:60]
+        name = ' '.join(str(w.get('name') or '').encode('utf-8', 'ignore').decode().split())[:60].strip()
         if not name:
             raise Bad('Give the watch schedule a name.')
-        days = sorted({d for d in (w.get('days') or []) if type(d) is int and 0 <= d <= 6})
+        days = sorted({d for d in (w.get('days') if isinstance(w.get('days'), list) else []) if type(d) is int and 0 <= d <= 6})
         if not days:
             raise Bad(f'Pick at least one day for "{name}".')
         i = w.get('id')
@@ -204,9 +207,9 @@ def active(w, ts):
 
 
 # ---------------------------------------------------------------- figures
-def events(t0, t1, limit=5000):
+def events(t0, t1, limit=20000, kind=None):
     out = []
-    for i, k, s, e, ap, data in db().execute('select * from event where start<? and coalesce(end,start)>=? order by start desc limit ?', (t1, t0, limit)):
+    for i, k, s, e, ap, data in db().execute('select * from event where start<? and coalesce(end,start)>=? and (? is null or kind=?) order by start desc limit ?', (t1, t0, kind, kind, limit)):
         x = json.loads(data)
         out.append({'id': i, 'kind': k, 'start': s, 'end': e, 'approx': bool(ap), 'seconds': x.pop('secs', None) if x.get('secs') is not None else (e - s if e else None), **x})
     return out
@@ -252,7 +255,7 @@ def units(t0, t1, high, low, jump):
     for q in u.values():
         q['avg'] = q['s'] / q['n'] if q['n'] else None
     for ts, lo, avg, hi in db().execute('select ts,lo,avg,hi from hour where ts>=? and ts<?', (t0, t1)):
-        if cover.get(ts // 3600, 0) < 30:
+        if ts // 3600 not in cover:         # otherwise the same hour would count twice
             u[ts + .5] = {'ts': ts, 'hour': local(ts).hour, 'lo': lo, 'hi': hi, 'avg': avg, 'n': 60, 'm': 0, 'hm': 0, 'lm': 0, 'j': 0, 'w': 0, 'wn': 0}
     return [u[k] for k in sorted(u)], tod
 
@@ -272,7 +275,7 @@ def summarise(us, ev, high, low, watts):
         'minutes': mins, 'high_min': sum(q['hm'] for q in us), 'low_min': sum(q['lm'] for q in us),
         'jumps': sum(q['j'] for q in us), 'jumps_h': sum(q['j'] for q in us) * 60 / mins if mins else None,
         'cuts': len(cuts), 'cut_days': len({local(e['start']).date() for e in cuts}),
-        'cut_seconds': sum(e['seconds'] or 0 for e in cuts), 'cut_min': any(e.get('shutdown') for e in cuts),
+        'cut_seconds': sum(e.get('so_far', e['seconds']) or 0 for e in cuts), 'cut_min': any(e.get('shutdown') or 'so_far' in e for e in cuts),
         'switches': sum(e['kind'] == 'switch' for e in ev),
         'kwh': sum(q['w'] for q in us) * watts / 100 / 60000 if any(q['wn'] for q in us) else None,
     }
@@ -304,7 +307,7 @@ def report(t0, t1, name, kind, prev=None):
     watts = get('watts', 600)
     us, tod = units(t0, end, c['high'], c['low'], c['jump'])
     ev = events(t0, end)
-    ev = [e for e in ev if e['start'] >= t0]
+    ev = [{**e, 'so_far': end - e['start']} if e['seconds'] is None else e for e in ev if e['start'] >= t0]
     byday = {}
     for q in us:
         byday.setdefault(local(q['ts']).date(), []).append(q)
@@ -316,7 +319,7 @@ def report(t0, t1, name, kind, prev=None):
         days.append({'date': d.isoformat(), **summarise(byday.get(d, []), eday.get(d, []), c['high'], c['low'], watts)})
         d += D.timedelta(1)
     r = {'kind': kind, 'name': name, 'start': t0, 'end': t1, 'until': end, 'partial': t1 > now, 'high': c['high'], 'low': c['low'], 'jump': c['jump'],
-         'total_hours': max(1, round((end - t0) / 3600)), 'cuts_since': get('cuts_since'), **summarise(us, ev, c['high'], c['low'], watts),
+         'total_hours': max(1, math.ceil((end - t0) / 3600)), 'cuts_since': get('cuts_since'), **summarise(us, ev, c['high'], c['low'], watts),
          'days': days, 'rows': squeeze(days), 'events': ev,
          'tod': [{'minutes': a, 'high': 100 * b / a if a else None, 'jumps': 60 * j / a if a else None} for a, b, j in tod],
          'hourly': [[q['ts'], q['lo'], q['avg'] and round(q['avg'], 1), q['hi']] for q in us] if t1 - t0 <= 10 * 86400 else []}
@@ -335,7 +338,7 @@ def report_for(kind, d):
 
 def report_custom(a, b):
     """Days a to b, both included."""
-    if b < a or (b - a).days > 400:
+    if not (2000 <= a.year and b.year <= 2100) or b < a or (b - a).days > 400:
         raise Bad('Pick a range of up to 400 days that ends after it starts.')
     name = f'{a.day} {a:%b %Y} to {b.day} {b:%b %Y}'
     return report(day_ts(a), day_ts(b + D.timedelta(1)), name, 'custom')

@@ -18,7 +18,7 @@ const fill = (el, ...kids) => el.replaceChildren(...kids.flat(3).filter(k => k !
 async function api(path, body) {
   let r;
   try {
-    r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voltlark': '1' }, body: JSON.stringify(body) } : undefined);
+    r = await fetch(path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Voltlark': '1' }, body: JSON.stringify(body) } : { headers: { 'X-Voltlark': '1' } });
   } catch { throw new Error("Can't reach the server. Check that the container is running."); }
   const j = await r.json().catch(() => ({ error: 'The server sent an unexpected answer.' }));
   if (!r.ok) throw new Error(j.error || 'Something went wrong.');
@@ -196,7 +196,8 @@ pages.live = async mine => {
     lim = { high: n.high, low: n.low };
     const r = n.reading, t = n.today, v = r && r.v;
     const st = !r ? ['', '…', 'Waiting for the first reading'] : !n.ok ? ['warn', '!', 'The UPS is not answering'] : n.on_battery ? ['bad', '!', v != null && v < 50 ? 'Power cut, running on battery' : 'Running on battery'] : v > n.high ? ['warn', '!', `Too high, over ${n.high} V`] : v < n.low ? ['warn', '!', `Too low, under ${n.low} V`] : ['good', '✓', 'Normal'];
-    fill(warn, n.watching.length ? h('p', { class: 'small soft' }, 'Watching now: ' + n.watching.join(', ')) : '');
+    fill(warn, n.watching.length > 0 && h('p', { class: 'small soft' }, 'Watching now: ' + n.watching.join(', ')),
+      n.offset !== -new Date().getTimezoneOffset() && h('p', { class: 'note small soft' }, 'The server and this device use different time zones. Days, schedules and reports follow the server. Set TZ in the container settings if that is wrong.'));
     fill(top, 
       h('div', {}, h('div', { class: 'big' }, r && n.ok && v != null ? String(Math.round(v)) : '–', h('span', {}, 'V')), h('div', { class: 'state ' + st[0] }, h('i', { 'aria-hidden': 'true' }, st[1]), st[2])),
       h('dl', { class: 'figs' },
@@ -272,7 +273,10 @@ pages.schedules = async mine => {
   let { config: c, webhook } = await api('/api/config'), stats = {};
   if (!mine()) return;
   const list = h('div'), form = h('div'), rp = h('div');
-  const store = async (change, msg) => { const n = structuredClone(c); change(n); c = (await saveConfig(n)).config; if (mine()) { toast(msg); draw(); refresh(); } };
+  // One save at a time, each on top of the newest settings, so nothing changed elsewhere is lost
+  let last = Promise.resolve();
+  const store = (change, msg) => { const p = last.then(() => saveNow(change, msg)); last = p.catch(() => {}); return p; };
+  const saveNow = async (change, msg) => { const n = (await api('/api/config')).config; change(n); c = (await saveConfig(n)).config; if (mine()) { toast(msg); draw(); refresh().catch(() => {}); } };
   const cell = (z, w) => [z.minutes ? volts(z.avg) : '–', z.minutes ? `${Math.round(z.high_pct)}%` : '–', z.minutes ? z.jumps_h.toFixed(1) : '–', String(z.cuts)];
   function draw() {
     fill(list, ...(c.watches.length ? c.watches.map(w => {
@@ -280,12 +284,12 @@ pages.schedules = async mine => {
       return h('section', { class: 'card' }, h('div', { class: 'row between' }, h('div', {}, h('div', { class: 'row' }, h('h2', {}, w.name), !w.on ? h('span', { class: 'tag off' }, 'Off') : s && s.active ? h('span', { class: 'tag' }, 'Watching now') : null),
         h('p', { class: 'small soft' }, `${daysText(w.days)}, ${clock(w.start)} to ${clock(w.end)}` + (w.from || w.to ? `, ${w.from ? 'from ' + date(new Date(w.from + 'T12:00') / 1000) : ''}${w.from && w.to ? ' ' : ''}${w.to ? 'until ' + date(new Date(w.to + 'T12:00') / 1000) : ''}` : '')),
         h('p', { class: 'small soft' }, `${w.alert ? `Alerts at ${w.high} V and above or ${w.low} V and below, after ${w.minutes} min` : 'No alerts'}${w.summary ? ', summary at the end' : ''}`)),
-        h('div', { class: 'row' }, h('button', { type: 'button', onclick: act(() => store(n => { const x = n.watches.find(q => q.id === w.id); x.on = !x.on; }, w.on ? 'Schedule turned off.' : 'Schedule turned on.')) }, w.on ? 'Turn off' : 'Turn on'), h('button', { type: 'button', onclick: () => edit(w) }, 'Edit'),
+        h('div', { class: 'row' }, h('button', { type: 'button', onclick: act(() => store(n => { const x = n.watches.find(q => q.id === w.id); if (x) x.on = !w.on; }, w.on ? 'Schedule turned off.' : 'Schedule turned on.')) }, w.on ? 'Turn off' : 'Turn on'), h('button', { type: 'button', onclick: () => edit(w) }, 'Edit'),
           h('button', { type: 'button', class: 'plain danger', onclick: act(async () => { if (confirm(`Delete the schedule "${w.name}"? Your readings are kept.`)) await store(n => { n.watches = n.watches.filter(q => q.id !== w.id); }, 'Schedule deleted.'); }) }, 'Delete'))),
         s && h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, ['Since ' + date(s.from), 'Average', `Over ${w.high} V`, 'Jumps an hour', 'Power cuts'].map(t => h('th', {}, t)))), h('tbody', {}, h('tr', {}, h('td', {}, 'During these hours'), cell(s.in).map(x => h('td', {}, x))), h('tr', {}, h('td', {}, 'All other hours'), cell(s.out).map(x => h('td', {}, x)))))));
     }) : [h('section', { class: 'card' }, h('p', { class: 'empty' }, 'No watch schedules yet. Add one to keep a closer eye on certain hours, such as when heavy machines are running.'))]));
     fill(rp, ...[['week', 'Weekly report', 'Every Monday, for the week before'], ['month', 'Monthly report', 'On the 1st, for the month before'], ['quarter', 'Quarterly report', 'On 1 January, April, July and October']].map(([k, n, d]) => {
-      const r = c.reports[k], ch = f => act(ev => { const v = ev.target.type === 'checkbox' ? ev.target.checked : ev.target.value; return store(x => { x.reports[k][f] = v; }, 'Saved.'); });
+      const r = c.reports[k], ch = f => act(ev => { const v = ev.target.type === 'checkbox' ? ev.target.checked : ev.target.value; return store(x => { x.reports[k][f] = v; }, 'Saved.').catch(e => { draw(); throw e; }); });
       return h('div', { class: 'set' }, h('div', {}, h('label', { class: 'name', for: 'r' + k }, n), h('p', { class: 'small soft' }, d)), h('div', { class: 'row' }, h('input', { type: 'time', value: r.time, 'aria-label': n + ' time', onchange: ch('time') }), h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: r.pdf, onchange: ch('pdf') }), 'PDF'), h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: r.csv, onchange: ch('csv') }), 'CSV'), h('label', { class: 'row small' }, h('input', { type: 'checkbox', id: 'r' + k, checked: r.on, onchange: ch('on') }), 'Send')));
     }));
   }
@@ -315,7 +319,7 @@ pages.schedules = async mine => {
 pages.settings = async mine => {
   let s = await api('/api/config'); if (!mine()) return;
   let c = structuredClone(s.config);
-  const bar = h('div', { class: 'save', hidden: true }, h('span', {}, 'You have unsaved changes'), h('div', { class: 'row' }, h('button', { type: 'button', class: 'plain', onclick: () => go() }, 'Undo'), h('button', { type: 'button', class: 'main', onclick: act(async () => { const fresh = (await api('/api/config')).config; c.watches = fresh.watches; c.reports = fresh.reports; s = await saveConfig(c); c = structuredClone(s.config); bar.hidden = true; toast('Settings saved.'); }) }, 'Save changes')));
+  const bar = h('div', { class: 'save', hidden: true }, h('span', {}, 'You have unsaved changes'), h('div', { class: 'row' }, h('button', { type: 'button', class: 'plain', onclick: () => go() }, 'Undo'), h('button', { type: 'button', class: 'main', onclick: act(async () => { const fresh = (await api('/api/config')).config; c.watches = fresh.watches; c.reports = fresh.reports; await saveConfig(c); toast('Settings saved.'); await go(); }) }, 'Save changes')));
   const touch = () => { bar.hidden = false; };
   const num = (o, k, unit, label) => h('span', { class: 'row' }, h('input', { type: 'number', value: o[k], 'aria-label': label, oninput: ev => { o[k] = ev.target.valueAsNumber; touch(); } }), h('span', { class: 'small soft' }, unit));
   const sw = (o, k, id) => h('input', { type: 'checkbox', id, checked: o[k], onchange: ev => { o[k] = ev.target.checked; touch(); } });
@@ -348,11 +352,12 @@ pages.settings = async mine => {
       line('q', 'Quiet hours', 'Only power cut, battery, UPS and server alerts come through', h('input', { type: 'time', value: c.quiet.start, 'aria-label': 'Quiet hours start', oninput: ev => { c.quiet.start = ev.target.value; touch(); } }), h('span', { class: 'small soft' }, 'to'), h('input', { type: 'time', value: c.quiet.end, 'aria-label': 'Quiet hours end', oninput: ev => { c.quiet.end = ev.target.value; touch(); } }), sw(c.quiet, 'on', 'q'))),
     h('section', { class: 'card' }, h('h2', {}, 'Limits in charts and reports'),
       line('l1', 'High', 'Hours above this are counted as too high', num(c, 'high', 'V', 'High limit')), line('l2', 'Low', 'Hours below this are counted as too low', num(c, 'low', 'V', 'Low limit')), line('l3', 'Jump', 'A change this big from one minute to the next counts as a jump', num(c, 'jump', 'V', 'Jump size'))),
+    h('p', { class: 'small soft' }, 'Voltlark ' + s.version),
     bar);
 };
 
 async function go() {
-  const my = ++visit, name = location.hash.slice(1) in pages ? location.hash.slice(1) : 'live';
+  const my = ++visit, name = Object.hasOwn(pages, location.hash.slice(1)) ? location.hash.slice(1) : 'live';
   timers.forEach(clearInterval); timers = []; redraw = null; hideTip();
   for (const a of document.querySelectorAll('nav a')) a.hash === '#' + name ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   document.title = name[0].toUpperCase() + name.slice(1) + ' · Voltlark';
